@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MRP ve Ürün Ağacı Stüdyosu</title>
+  <style>
+    :root { --bg:#f4f6f9; --card:#fff; --ink:#0f172a; --muted:#64748b; --line:#dce2ec; --blue:#2563eb; --ok:#15803d; --bad:#b91c1c; --warn:#b45309; }
+    * { box-sizing: border-box; }
+    body { margin:0; font-family:"Segoe UI",system-ui,sans-serif; background:var(--bg); color:var(--ink); font-size:13px; }
+    header { background:#0f172a; color:#fff; padding:12px 20px; display:flex; align-items:center; justify-content:space-between; }
+    header h1 { margin:0; font-size:16px; }
+    main { display:grid; grid-template-columns:440px 1fr; gap:14px; padding:14px; }
+    @media (max-width:1100px) { main { grid-template-columns:1fr; } }
+    .panel { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:14px; display:flex; flex-direction:column; gap:12px; }
+    .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    label { display:flex; flex-direction:column; gap:3px; font-size:11px; color:var(--muted); font-weight:600; }
+    input, select { padding:6px 8px; border:1px solid var(--line); border-radius:5px; font-size:12px; font-family:inherit; width:100%; }
+    button { cursor:pointer; border:1px solid var(--line); background:#fff; color:var(--ink); padding:7px 12px; border-radius:6px; font-size:12px; font-weight:600; }
+    button.primary { background:var(--blue); color:#fff; border-color:var(--blue); }
+    .sec { font-size:12px; font-weight:700; text-transform:uppercase; color:var(--muted); border-bottom:1px solid var(--line); padding-bottom:4px; }
+    table { width:100%; border-collapse:collapse; font-size:12px; }
+    th, td { border-bottom:1px solid var(--line); padding:7px 6px; text-align:left; }
+    th { color:var(--muted); font-size:11px; background:#f8fafc; }
+    .num { text-align:right; font-variant-numeric:tabular-nums; }
+    .pill { display:inline-block; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:700; }
+    .pill.prod { background:#dbeafe; color:#1e40af; }
+    .pill.buy { background:#dcfce7; color:var(--ok); }
+    .pill.late { background:#fee2e2; color:var(--bad); }
+    .cycle-box { background:#fef2f2; border:1px solid #fecaca; color:#991b1b; padding:12px; border-radius:6px; font-weight:600; }
+    .cards { display:grid; grid-template-columns:repeat(4,1fr); gap:8px; }
+    .card-stat { background:#f8fafc; border:1px solid var(--line); border-radius:6px; padding:8px 10px; }
+    .card-stat span { display:block; font-size:11px; color:var(--muted); }
+    .card-stat strong { font-size:15px; }
+  </style>
+</head>
+<body>
+<header>
+  <h1>MRP, Ürün Ağacı (BOM) ve Lot İzleme Stüdyosu</h1>
+  <span style="font-size:12px;color:#94a3b8;">Endüstriyel Su Pompası (PUMP-X1) Canlı Planlama</span>
+</header>
+<main>
+  <section class="panel">
+    <div class="sec">Üretim Talebi ve Tedarik Simülasyonu</div>
+    <div class="grid2">
+      <label>Plan Tarihi<input id="planDate" type="date" /></label>
+      <label>Ana Ürün (PUMP-X1) Miktar<input id="demandQty" type="number" min="1" step="1" /></label>
+    </div>
+    <div class="grid2">
+      <label>Sipariş Termini<input id="dueDate" type="date" /></label>
+      <label>PO-88 (25 KG STL-304) Gelişi<input id="poDate" type="date" /></label>
+    </div>
+    <label style="flex-direction:row;align-items:center;gap:8px;color:var(--ink);">
+      <input id="cycleCheck" type="checkbox" style="width:auto;" onchange="runPlan()" />
+      BOM döngü hatasını test et (STL-304 -&gt; PUMP-X1 ekle)
+    </label>
+
+    <div class="sec">Ürün Ağacı Bileşenleri (Fire % Düzenle)</div>
+    <table>
+      <thead><tr><th>Üst</th><th>Alt</th><th>Miktar</th><th>Fire %</th></tr></thead>
+      <tbody id="bomEditBody"></tbody>
+    </table>
+    <button class="primary" onclick="runPlan()">BOM Patlat ve MRP Planla</button>
+
+    <div class="sec">FEFO / FIFO Lot Tahsis Simülatörü</div>
+    <div class="grid2">
+      <label>Stok (SKU)
+        <select id="lotSku"><option value="SEAL-VT">SEAL-VT (Keçe - SKT'li)</option><option value="STL-304">STL-304 (Mil)</option></select>
+      </label>
+      <label>Miktar<input id="lotQty" type="number" value="20" min="1" /></label>
+    </div>
+    <div class="grid2">
+      <label>Strateji<select id="lotStrategy"><option value="Fefo">FEFO (SKT Yakın Önce)</option><option value="Fifo">FIFO (İlk Giren Önce)</option></select></label>
+      <button onclick="runFefo()" style="align-self:end;">Lot Tahsis Et</button>
+    </div>
+    <div id="fefoOut"></div>
+  </section>
+
+  <section class="panel">
+    <div id="cycleAlert" class="cycle-box" style="display:none;"></div>
+
+    <div class="sec">Hammadde ve Yarı Mamul Toplam İhtiyacı (Diamond BOM + Fire)</div>
+    <div id="totalsCards" class="cards"></div>
+
+    <div class="sec">Zaman Fazlı MRP Üretim ve Satınalma Emirleri</div>
+    <table>
+      <thead><tr><th>Tür</th><th>Stok</th><th class="num">Net İhtiyaç</th><th class="num">Planlanan (MOQ/Katlı)</th><th>Başlatma</th><th>Termin</th><th>Kaynak</th></tr></thead>
+      <tbody id="mrpBody"></tbody>
+    </table>
+
+    <div class="sec">Seviyeli Ürün Ağacı Patlatma Detayı</div>
+    <table>
+      <thead><tr><th>Seviye</th><th>Üst Ürün</th><th>Alt Bileşen</th><th class="num">Net Miktar</th><th class="num">Fireli Etkin Miktar</th></tr></thead>
+      <tbody id="bomStepsBody"></tbody>
+    </table>
+
+    <div class="sec">Çok Aşamalı Lot Geri Çağırma (Traceability Graph)</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+      <button onclick="runRecall('forward','RAW-L1')">Hatalı Hammadde: RAW-L1 (İleri İzle)</button>
+      <button onclick="runRecall('forward','RAW-OTHER')">Hammadde: RAW-OTHER (İleri İzle)</button>
+      <button onclick="runRecall('backward','FG-L500')">Mamul: FG-L500 (Geriye Soyağacı)</button>
+    </div>
+    <div id="recallOut" style="background:#f8fafc;border:1px solid var(--line);border-radius:6px;padding:10px;"></div>
+  </section>
+</main>
+<script>
+let edges = [];
+
+async function init() {
+  const res = await fetch('/api/defaults');
+  const d = await res.json();
+  document.getElementById('planDate').value = d.PlanningDate;
+  document.getElementById('demandQty').value = d.DemandQty;
+  document.getElementById('dueDate').value = d.DemandDueDate;
+  document.getElementById('poDate').value = d.PoExpectedDate;
+  edges = d.Edges;
+  renderBomEdit();
+  await runPlan();
+  await runFefo();
+  await runRecall('forward', 'RAW-L1');
+}
+
+function renderBomEdit() {
+  document.getElementById('bomEditBody').innerHTML = edges.map((e, i) => `
+    <tr>
+      <td>${e.ParentSku}</td>
+      <td>${e.ChildSku}</td>
+      <td><input type="number" step="0.1" value="${e.QuantityPerParent}" onchange="edges[${i}].QuantityPerParent=+this.value" /></td>
+      <td><input type="number" step="1" value="${e.ScrapRatePercent}" onchange="edges[${i}].ScrapRatePercent=+this.value" /></td>
+    </tr>`).join('');
+}
+
+async function runPlan() {
+  const payload = {
+    PlanningDate: document.getElementById('planDate').value,
+    DemandQty: +document.getElementById('demandQty').value,
+    DemandDueDate: document.getElementById('dueDate').value,
+    PoExpectedDate: document.getElementById('poDate').value,
+    IncludeCycle: document.getElementById('cycleCheck').checked,
+    Edges: edges
+  };
+  const res = await fetch('/api/plan', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
+  const data = await res.json();
+  const alertEl = document.getElementById('cycleAlert');
+  if (data.CycleError) {
+    alertEl.style.display = 'block';
+    alertEl.textContent = data.CycleError;
+    document.getElementById('totalsCards').innerHTML = '';
+    document.getElementById('mrpBody').innerHTML = '';
+    document.getElementById('bomStepsBody').innerHTML = '';
+    return;
+  }
+  alertEl.style.display = 'none';
+
+  const totals = data.Explosion.TotalRequiredBySku;
+  document.getElementById('totalsCards').innerHTML = Object.keys(totals).map(k => `
+    <div class="card-stat"><span>${k}</span><strong>${Number(totals[k]).toFixed(2)}</strong></div>`).join('');
+
+  document.getElementById('mrpBody').innerHTML = data.Plan.PlannedOrders.map(o => `
+    <tr>
+      <td><span class="pill ${o.OrderType==='ProductionOrder'?'prod':'buy'}">${o.OrderType==='ProductionOrder'?'Üretim Emri':'Satınalma'}</span>${o.IsPastDue?' <span class="pill late">GECİKMELİ</span>':''}</td>
+      <td><strong>${o.Sku}</strong></td>
+      <td class="num">${o.NetRequiredQuantity}</td>
+      <td class="num"><strong>${o.PlannedQuantity}</strong></td>
+      <td>${o.ReleaseDate}</td>
+      <td>${o.DueDate}</td>
+      <td>${o.DemandSources.join(', ')}</td>
+    </tr>`).join('') || '<tr><td colspan="7">Mevcut stok ve bekleyen tedarik tüm talebi karşılıyor.</td></tr>';
+
+  document.getElementById('bomStepsBody').innerHTML = data.Explosion.Steps.map(s => `
+    <tr><td>Seviye ${s.Level}</td><td>${s.ParentSku}</td><td>${s.ChildSku}</td><td class="num">${s.NetRequiredQuantity}</td><td class="num"><strong>${s.EffectiveRequiredQuantity}</strong></td></tr>`).join('');
+}
+
+async function runFefo() {
+  const payload = {
+    Sku: document.getElementById('lotSku').value,
+    Quantity: +document.getElementById('lotQty').value,
+    Strategy: document.getElementById('lotStrategy').value,
+    AsOfDate: document.getElementById('planDate').value || '2026-12-16'
+  };
+  const res = await fetch('/api/fefo', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) });
+  const data = await res.json();
+  if (data.Error) {
+    document.getElementById('fefoOut').innerHTML = `<div class="cycle-box">${data.Error}</div>`;
+    return;
+  }
+  document.getElementById('fefoOut').innerHTML = `<table><thead><tr><th>Lot</th><th>Depo</th><th class="num">Tahsis</th><th>SKT</th></tr></thead><tbody>`
+    + data.Lines.map(l => `<tr><td><strong>${l.LotNumber}</strong></td><td>${l.WarehouseCode}</td><td class="num">${l.AllocatedQuantity}</td><td>${l.ExpiryDate || '-'}</td></tr>`).join('')
+    + '</tbody></table><small style="color:var(--muted);">Süresi dolmuş LOT-SEAL-EXP otomatik elendi.</small>';
+}
+
+async function runRecall(mode, lot) {
+  const res = await fetch(`/api/recall/${mode}/${encodeURIComponent(lot)}`);
+  const d = await res.json();
+  if (mode === 'forward') {
+    document.getElementById('recallOut').innerHTML = `
+      <div><strong>Başlangıç Hammadde Lotu:</strong> ${d.OriginLotNumber}</div>
+      <div><strong>Etkilenen İş Emirleri:</strong> ${d.AffectedWorkOrders.join(', ') || '-'}</div>
+      <div><strong>Etkilenen Ara/Mamul Lotlar:</strong> ${d.AffectedLotNumbers.join(', ') || '-'}</div>
+      <div><strong>Geri Çağrılacak Müşteri Sevkiyatları:</strong> ${d.AffectedShipments.map(s => `${s.SalesOrderNo} (${s.CustomerName}: ${s.Quantity} adet)`).join(' | ') || 'Yok'}</div>`;
+  } else {
+    document.getElementById('recallOut').innerHTML = `
+      <div><strong>İncelenen Mamul Lotu:</strong> ${d.TargetLotNumber}</div>
+      <div><strong>Kaynak İş Emirleri:</strong> ${d.SourceWorkOrders.join(', ')}</div>
+      <div><strong>Tüketilen Alt Bileşen/Hammadde Lotları:</strong> ${d.SourceLotNumbers.join(', ')}</div>`;
+  }
+}
+
+init();
+</script>
+</body>
+</html>

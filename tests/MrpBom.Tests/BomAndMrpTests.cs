@@ -1,3 +1,5 @@
+using System.Net.Http.Json;
+using System.Text.Json;
 using MrpBom.Core.Domain;
 using MrpBom.Core.Planning;
 
@@ -104,5 +106,41 @@ public class BomAndMrpTests
         Assert.Equal(PlannedOrderType.PurchaseRequisition, steelOrder.OrderType);
         Assert.Equal(25m, steelOrder.PlannedQuantity); // MOQ=25
         Assert.Equal(new DateOnly(2026, 12, 16), steelOrder.ReleaseDate);
+    }
+
+    [Fact]
+    public async Task StudioHost_ServesUiDetectsCycleAndComputesRecallViaHttp()
+    {
+        var app = MrpStudioHost.BuildApp([], "http://127.0.0.1:0");
+        await app.StartAsync();
+        try
+        {
+            string baseUrl = app.Urls.Single();
+            using var http = new HttpClient { BaseAddress = new Uri(baseUrl) };
+
+            string html = await http.GetStringAsync("/");
+            Assert.Contains("MRP, Ürün Ağacı", html);
+
+            using HttpResponseMessage cycleResp = await http.PostAsJsonAsync("/api/plan", new
+            {
+                PlanningDate = "2026-12-16",
+                DemandQty = 12m,
+                DemandDueDate = "2026-12-30",
+                PoExpectedDate = "2026-12-22",
+                IncludeCycle = true
+            });
+            cycleResp.EnsureSuccessStatusCode();
+            JsonElement cycleJson = await cycleResp.Content.ReadFromJsonAsync<JsonElement>();
+            string? cycleError = cycleJson.GetProperty("CycleError").GetString();
+            Assert.False(string.IsNullOrWhiteSpace(cycleError));
+
+            JsonElement recall = await http.GetFromJsonAsync<JsonElement>("/api/recall/forward/RAW-L1");
+            Assert.Contains("WO-100", recall.GetProperty("AffectedWorkOrders").EnumerateArray().Select(e => e.GetString()));
+        }
+        finally
+        {
+            await app.StopAsync();
+            await app.DisposeAsync();
+        }
     }
 }
